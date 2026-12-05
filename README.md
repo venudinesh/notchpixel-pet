@@ -43,6 +43,32 @@ Run a published build:
 
 ---
 
+## Install
+
+Per-user, no admin, no MSI. From the repo:
+
+```powershell
+.\install.ps1
+```
+
+From the release zip: unzip it, then run the `install.ps1` sitting next to the
+`NotchPixel.Pet` folder.
+
+```powershell
+.\install.ps1 -NoLaunch -NoDesktopShortcut -NoAutostart
+```
+
+It copies the app to `%LOCALAPPDATA%\Programs\NotchPixel.Pet`, writes a Start
+Menu shortcut, registers `NotchPixel Pet` in Settings > Apps, and adds the
+autostart value `HKCU\...\Run\Cutti` — the same value name the original
+Tamanotch used, so a machine that had it installed keeps one cat, not two.
+
+Remove it with `.\uninstall.ps1`, Settings > Apps, or
+`uninstall.ps1 -KeepData` to keep coins, pet state and the album
+(`%LOCALAPPDATA%\NotchPixel\Pet`).
+
+---
+
 ## Build and run
 
 ```powershell
