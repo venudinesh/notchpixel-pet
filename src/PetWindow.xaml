@@ -1,0 +1,28 @@
+<Window x:Class="NotchPixel.Pet.PetWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Tamanotch"
+        WindowStyle="None"
+        AllowsTransparency="False"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        Topmost="True"
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True"
+        Width="720" Height="320"
+        WindowStartupLocation="Manual"
+        Left="0" Top="0">
+
+  <!-- CompositionControl, not WebView2.
+       WebView2 is an HwndHost: a real child HWND that the desktop composites
+       as an opaque black rectangle, so every transparent pixel in the page
+       showed as black. CompositionControl visual-hosts the same content
+       through DirectComposition inside the WPF visual tree, which is the only
+       way a page with a transparent background can actually be transparent. -->
+  <wv2:WebView2CompositionControl x:Name="Web"
+                                  DefaultBackgroundColor="Transparent"
+                                  HorizontalAlignment="Stretch"
+                                  VerticalAlignment="Stretch" />
+</Window>

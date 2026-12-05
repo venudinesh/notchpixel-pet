@@ -1,0 +1,55 @@
+# NOTICE
+
+## Frontend assets
+
+The following files are the original Tamanotch frontend, extracted from the
+shipped application and reproduced byte-identical:
+
+```
+wwwroot/index.html
+wwwroot/settings.html
+wwwroot/album.html
+wwwroot/assets/*            (except the two files listed below)
+wwwroot/sounds/*
+wwwroot/icon.png
+```
+
+Copyright in those files belongs to their original author. This repository does
+not license them and does not claim authorship. They are included so the
+companion host can run the real UI rather than a lookalike. If you redistribute
+this repository, that fact travels with it.
+
+### Locally modified frontend files
+
+Two files are the original assets with additions, not byte-identical copies:
+
+```
+wwwroot/assets/settings-BBs2rFPV.js    close button in the header, coin amount editor
+wwwroot/assets/settings-B5LJkrW3.css   styles for those two controls
+```
+
+The additions are limited to: a close button that calls the existing
+`hide_window` command, a number input plus Set button beside the coin display
+that writes the wallet through the page's own store, and a Quit row in the About
+tab that calls `quit_app`. Nothing else in either file was changed.
+
+## Reimplementation
+
+Everything else is original:
+
+```
+src/*.cs
+src/*.xaml
+src/app.manifest
+tools/make-icon.ps1
+wwwroot/bridge.js
+```
+
+`src/app.ico` is generated from `wwwroot/icon.png` by `tools/make-icon.ps1`, so
+it is the same artwork as the original icon, resampled. Same provenance as the
+frontend above.
+
+No code from the original Tauri host was decompiled into this repository. The
+native side was written against the IPC contract observed in the shipped
+bundle: command names, argument shapes, event names, payload shapes, store
+schema, window modes and tray strings.
