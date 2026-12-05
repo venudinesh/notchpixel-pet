@@ -145,26 +145,39 @@ which visual-hosts the same content through DirectComposition inside the WPF
 visual tree. Page alpha reaches the window surface, DWM composites the desktop
 through it, and there is no child HWND to fight.
 
-**2. Hit testing: `WS_EX_TRANSPARENT` follows the pointer.**
+**2. Hit testing: a window region on the host *and* on WebView2's input window.**
 
 The page publishes live interactive rectangles through `set_hit_rects` on every
-animation frame. A 16 ms pump reads the cursor position and toggles
-`WS_EX_TRANSPARENT` on the window: set while the pointer is outside every rect,
-cleared while it is inside one. `WM_NCHITTEST` answers `HTTRANSPARENT` outside
-and `HTCLIENT` inside as a second layer, for the message already in flight.
+animation frame. `PetWindow.UpdateWindowRegion()` turns them into a union of
+`CreateRectRgn` rectangles — the island and the cat, each with its own padding —
+and installs it with `SetWindowRgn`. Outside that region the window manager
+never hit-tests this process, so the desktop below owns those pixels outright.
 
-`HTTRANSPARENT` alone is not enough. It only forwards to a window owned by the
-**same thread**; cross-process it is discarded, which makes the whole desktop
-inert while the cat is out. `WS_EX_TRANSPARENT` is the only mechanism that
-actually passes the click to another process. `SetWindowRgn` also works but it
-clips painting, which cut the cat's ears and tail off.
+Three flags are not enough, and each one fails for its own reason:
 
-`HitsAny` inflates each published rect by 12 DIPs, because the page publishes
-the cat's *interaction* box, not its drawn bounds.
+- `WS_EX_TRANSPARENT` is a paint-ordering flag. The click still targets the
+  window.
+- `HTTRANSPARENT` from `WM_NCHITTEST` is only honoured while the hit test stays
+  inside the owning thread. The desktop runs in `explorer.exe`.
+- A region on the WPF host does not clip WebView2. WebView2 hosts its input in a
+  **separate top-level window** (class `Chrome_WidgetWin_1`, titled after the
+  host) owned by the `msedgewebview2` process, and that window is what
+  `WindowFromPoint` returns. The same region is therefore mirrored onto every
+  such window, translated by the offset between the two windows' screen origins,
+  and re-resolved on a slow cadence because WebView2 recreates it.
 
-An empty hit-rect list makes the whole window click-through. `WS_EX_NOACTIVATE`
-and `WS_EX_TOOLWINDOW` keep the window out of focus and out of Alt+Tab, so a
-roaming cat never steals keystrokes.
+The region is cleared (`SetWindowRgn(hwnd, IntPtr.Zero, true)`) on the host and
+on each WebView2 window whenever the pet is not roaming, so strip and panel mode
+keep a normal rectangular window.
+
+The screen-sized drag sentinel the page publishes while the cat is carried is
+honoured only while `VK_LBUTTON` is down. A release that lands off-window never
+clears it, and a full-screen region would swallow the desktop for good.
+
+`HitsAny` inflates each published rect by a few DIPs for the style toggle, which
+stays as a second layer for the frame between two region updates.
+`WS_EX_NOACTIVATE` and `WS_EX_TOOLWINDOW` keep the window out of focus and out
+of Alt+Tab, so a roaming cat never steals keystrokes.
 
 **3. The page owns the logic.**
 
@@ -223,22 +236,27 @@ plain `WebView2`. Put `WebView2CompositionControl` back in `PetWindow.xaml`.
 the window is fully click-through. Check `pet.log` for `set_hit_rects` entries;
 the page publishes them continuously while the island animates.
 
-**The desktop becomes unclickable while the cat roams.** The window is only
-click-through where no rect is published, so a rect under the cursor swallows
-the click. Three rules keep that from happening, and all three must hold:
+**The desktop becomes unclickable while the cat roams.** The region is not
+installed, or it is installed on the host but not on WebView2's input window.
+Both must hold:
 
-- The cat never targets the pointer. `follow()` aims at
-  `mouse.x - sign(dx) * 72 * scale`, and `pounce()` lands on the same offset, so
-  the pointer is never inside the cat box.
-- Cursor-following is rare: distance `< 300`, cursor moved within `1.2 s`,
-  `lastFollow > 90 s`, plan weight `1`. Pounce cooldown is `25 s`.
-- The drag sentinel `{x:-1e4, y:-1e4, w:2e4, h:2e4}` is only honoured while
-  `VK_LBUTTON` is actually down. A stuck drag publishes that rect screen-wide,
-  which blocks everything; `Ui.tick()` also drops a drag that ended off-window.
+- `UpdateWindowRegion()` ran with `_roam` true, so `_hitRects` is non-empty.
+- `FindWebViewWindows()` found the `Chrome_WidgetWin_1` window titled after the
+  pet. If it did not, WebView2 had not created it yet; the 30-tick resync in
+  `Pump()` catches it a second later.
 
-Verify with `tools\test-grid.ps1` (sweeps the screen, expects every point
-click-through) and `tools\test-target-click.ps1` (real click into another app
-while the cat is out).
+Confirm with `tools\probe-style.ps1 -RegionProbe` (region type and box on the
+host) and by calling `WindowFromPoint` on an empty desktop coordinate — it must
+return the desktop `SysListView32`, not `Chrome_RenderWidgetHostHWND`.
+
+**The cat stops following the pointer.** That is intended. `boot` returns
+`cursorPoll: true`, which turns off the page's own `followPageCursor()` path and
+leaves the host `cursor` event as the only source. The bundle's own gates keep
+following rare: distance under 300 px, cursor moved within 1.2 s, 90 s since the
+last follow, plan weight 1, pounce cooldown 25 s.
+
+Verify with `tools\probe-click.ps1` (real click delivery at a coordinate while
+the cat is out).
 
 **Window is invisible but the process runs.** `wwwroot` is missing beside the
 exe. The app shows a message box and exits with code 2 in that case.
