@@ -63,6 +63,7 @@ public partial class PetWindow : Window
     private List<Rect> _hitRects = new();             // window-space, DIPs
     private long _baseExStyle;                        // ex style without our toggle
     private bool _clickThrough = true;                // WS_EX_TRANSPARENT currently on
+    private bool _leftDown;                           // left button state at last pump
     private bool _ready;
 
     public PetWindow()
@@ -240,9 +241,16 @@ public partial class PetWindow : Window
         // cursor: on over dead space, off over a published interactive rect.
         // The window therefore only ever swallows input at a point the page has
         // declared interactive — the island and the cat.
+        // A drag publishes a screen-sized sentinel rect so the page keeps
+        // receiving pointer moves. If the release happens outside the page
+        // (alt-tab, taskbar, another app), that sentinel would otherwise stay
+        // in place and swallow every click on the desktop, so it is only
+        // honoured while the button is actually held.
+        _leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+
         SetClickThrough(!HitsAny(local));
 
-        var drag = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+        var drag = _leftDown;
 
         _bridge.Emit("cursor", new
         {
@@ -261,12 +269,17 @@ public partial class PetWindow : Window
     /// </summary>
     private bool HitsAny(Point local)
     {
-        const double pad = 12;
+        const double pad = 4;
 
         foreach (var r in _hitRects)
+        {
+            // Screen-sized drag sentinel: only live while a drag is in flight.
+            if (r.Width > 1000 && r.Left < 0 && !_leftDown) continue;
+
             if (local.X >= r.Left - pad && local.X <= r.Right + pad &&
                 local.Y >= r.Top  - pad && local.Y <= r.Bottom + pad)
                 return true;
+        }
 
         return false;
     }

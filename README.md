@@ -223,6 +223,23 @@ plain `WebView2`. Put `WebView2CompositionControl` back in `PetWindow.xaml`.
 the window is fully click-through. Check `pet.log` for `set_hit_rects` entries;
 the page publishes them continuously while the island animates.
 
+**The desktop becomes unclickable while the cat roams.** The window is only
+click-through where no rect is published, so a rect under the cursor swallows
+the click. Three rules keep that from happening, and all three must hold:
+
+- The cat never targets the pointer. `follow()` aims at
+  `mouse.x - sign(dx) * 72 * scale`, and `pounce()` lands on the same offset, so
+  the pointer is never inside the cat box.
+- Cursor-following is rare: distance `< 300`, cursor moved within `1.2 s`,
+  `lastFollow > 90 s`, plan weight `1`. Pounce cooldown is `25 s`.
+- The drag sentinel `{x:-1e4, y:-1e4, w:2e4, h:2e4}` is only honoured while
+  `VK_LBUTTON` is actually down. A stuck drag publishes that rect screen-wide,
+  which blocks everything; `Ui.tick()` also drops a drag that ended off-window.
+
+Verify with `tools\test-grid.ps1` (sweeps the screen, expects every point
+click-through) and `tools\test-target-click.ps1` (real click into another app
+while the cat is out).
+
 **Window is invisible but the process runs.** `wwwroot` is missing beside the
 exe. The app shows a message box and exits with code 2 in that case.
 
