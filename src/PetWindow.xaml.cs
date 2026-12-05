@@ -59,6 +59,35 @@ public partial class PetWindow : Window
     [DllImport("gdi32.dll")]  private static extern bool DeleteObject(IntPtr o);
     [DllImport("user32.dll")] private static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool redraw);
 
+    // WebView2 hosts its input in a separate top-level window owned by the
+    // msedgewebview2 process (class Chrome_WidgetWin_1, titled after ours).
+    // A region on the WPF host does not clip it: WindowFromPoint still lands
+    // on that child, so the region has to be mirrored onto it as well.
+    private delegate bool EnumChildProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr parent, EnumChildProc cb, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(IntPtr hWnd, System.Text.StringBuilder buf, int max);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextW(IntPtr hWnd, System.Text.StringBuilder buf, int max);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
     private const int RGN_OR = 2;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -84,6 +113,9 @@ public partial class PetWindow : Window
     private bool _roam;                               // window is the full-desktop roam surface
     private string _rgnKey = "";                      // last installed region, device px
     private bool _rgnInstalled;                       // a region (even empty) is installed
+    private string _rgnTargetsKey = "";               // webview windows the region was mirrored to
+    private readonly List<IntPtr> _rgnTargets = new();
+    private int _rgnSyncTick;                         // pump counter for region re-sync
 
     public PetWindow()
     {
@@ -266,6 +298,15 @@ public partial class PetWindow : Window
 
         SetClickThrough(!HitsAny(local));
 
+        // WebView2 creates and re-creates its input window asynchronously, and
+        // a region installed before it exists would leave the new window
+        // unclipped. Re-resolve on a slow cadence so a late window is caught.
+        if (++_rgnSyncTick >= 30)
+        {
+            _rgnSyncTick = 0;
+            UpdateWindowRegion();
+        }
+
         var drag = _leftDown;
 
         _bridge.Emit("cursor", new
@@ -401,6 +442,8 @@ public partial class PetWindow : Window
             if (_rgnInstalled)
             {
                 SetWindowRgn(_hwnd, IntPtr.Zero, true);
+                foreach (var h in _rgnTargets) SetWindowRgn(h, IntPtr.Zero, true);
+                _rgnTargets.Clear();
                 _rgnInstalled = false;
                 _rgnKey = "";
             }
@@ -411,32 +454,103 @@ public partial class PetWindow : Window
         if (scale <= 0) scale = 1;
 
         // The published boxes are the cat's interaction bounds, not its ink,
-        // and a region clips painting as well as hit testing. The margins are
-        // asymmetric because everything the cat draws outside its box is
-        // above it: the ears, the speech bubble and the hearts all rise from
-        // the head, while the sides only need to clear the tail and the
+        // and a region clips painting as well as hit testing. The cat's
+        // margins are asymmetric because everything it draws outside its box
+        // is above it: the ears, the speech bubble and the hearts all rise
+        // from the head, while the sides only need to clear the tail and the
         // shadow. Overpadding the sides would swallow desktop clicks next to
         // the cat, so they stay tight.
+        //
+        // The island is the other rect and needs none of that: it paints
+        // inside its own rounded box, so it gets a couple of DIPs for the
+        // antialiased edge and nothing more. A tall top margin there would
+        // put a dead strip under the notch.
         const double padSide   = 26;
         const double padTop    = 76;
         const double padBottom = 22;
 
+        const double islandPadSide   = 10;
+        const double islandPadTop    = 6;
+        const double islandPadBottom = 10;
+
+        var boxes = new List<(int L, int T, int R, int B)>();
         var key = new System.Text.StringBuilder();
-        IntPtr union = IntPtr.Zero;
 
         foreach (var r in _hitRects)
         {
             if (r.Width <= 0 || r.Height <= 0) continue;
 
-            int l  = (int)Math.Floor((r.Left   - padSide) * scale);
-            int t  = (int)Math.Floor((r.Top    - padTop) * scale);
-            int rr = (int)Math.Ceiling((r.Right  + padSide) * scale);
-            int bb = (int)Math.Ceiling((r.Bottom + padBottom) * scale);
+            // Screen-sized drag sentinel. The page publishes it so pointer
+            // moves keep arriving while the cat is carried; if the release
+            // lands outside the page the page never clears it, and a
+            // full-screen region would swallow every desktop click for good.
+            // Honour it only while the button is actually held.
+            if (r.Width > 1000 && r.Left < 0 && !_leftDown) continue;
+
+            // The island is flush with the top of the window and the page
+            // centres it, so both are exact by construction and cannot be
+            // confused with the cat, which is free to stand anywhere.
+            var island = r.Top <= 0.5 &&
+                         Math.Abs(r.Left + r.Width / 2 - Width / 2) < 1.5;
+
+            double side   = island ? islandPadSide   : padSide;
+            double top    = island ? islandPadTop    : padTop;
+            double bottom = island ? islandPadBottom : padBottom;
+
+            int l  = (int)Math.Floor((r.Left   - side) * scale);
+            int t  = (int)Math.Floor((r.Top    - top) * scale);
+            int rr = (int)Math.Ceiling((r.Right  + side) * scale);
+            int bb = (int)Math.Ceiling((r.Bottom + bottom) * scale);
 
             key.Append(l).Append(',').Append(t).Append(',')
                .Append(rr).Append(',').Append(bb).Append(';');
 
-            var part = CreateRectRgn(l, t, rr, bb);
+            boxes.Add((l, t, rr, bb));
+        }
+
+        var next = key.ToString();
+
+        // WebView2 keeps its input surface in its own top-level window inside
+        // the msedgewebview2 process, and that window — not the WPF host — is
+        // what WindowFromPoint returns. It is recreated across reloads, so the
+        // target set is re-resolved on every pass rather than cached once.
+        var targets = FindWebViewWindows();
+        var targetsKey = string.Join(",", targets.Select(h => h.ToInt64().ToString("x")));
+
+        if (_rgnInstalled && next == _rgnKey && targetsKey == _rgnTargetsKey)
+        {
+            return;
+        }
+
+        ApplyRegion(_hwnd, boxes, 0, 0);
+
+        var hostRect = new RECT();
+        GetWindowRect(_hwnd, out hostRect);
+
+        _rgnTargets.Clear();
+        foreach (var h in targets)
+        {
+            var wr = new RECT();
+            GetWindowRect(h, out wr);
+            // Region coordinates are relative to each window's own origin.
+            ApplyRegion(h, boxes, hostRect.Left - wr.Left, hostRect.Top - wr.Top);
+            _rgnTargets.Add(h);
+        }
+
+        _rgnInstalled = true;
+        _rgnKey = next;
+        _rgnTargetsKey = targetsKey;
+    }
+
+    private static void ApplyRegion(IntPtr hwnd,
+                                    List<(int L, int T, int R, int B)> boxes,
+                                    int dx, int dy)
+    {
+        IntPtr union = IntPtr.Zero;
+
+        foreach (var b in boxes)
+        {
+            var part = CreateRectRgn(b.L + dx, b.T + dy, b.R + dx, b.B + dy);
             if (part == IntPtr.Zero) continue;
 
             if (union == IntPtr.Zero)
@@ -450,8 +564,6 @@ public partial class PetWindow : Window
             }
         }
 
-        var next = key.ToString();
-
         if (union == IntPtr.Zero)
         {
             // Nothing published: the cat is home and the page has nothing on
@@ -460,16 +572,40 @@ public partial class PetWindow : Window
             union = CreateRectRgn(0, 0, 0, 0);
         }
 
-        if (_rgnInstalled && next == _rgnKey)
-        {
-            DeleteObject(union);
-            return;
-        }
-
         // SetWindowRgn takes ownership of the region; do not free it here.
-        SetWindowRgn(_hwnd, union, true);
-        _rgnInstalled = true;
-        _rgnKey = next;
+        SetWindowRgn(hwnd, union, true);
+    }
+
+    /// <summary>
+    /// Top-level WebView2 input windows belonging to this pet window: same
+    /// title, Chrome_WidgetWin class, and a different process (msedgewebview2)
+    /// from ours.
+    /// </summary>
+    private List<IntPtr> FindWebViewWindows()
+    {
+        var found = new List<IntPtr>();
+        var title = Title;
+        uint ownPid = (uint)Environment.ProcessId;
+
+        EnumWindows((h, _) =>
+        {
+            var cls = new System.Text.StringBuilder(64);
+            if (GetClassNameW(h, cls, 64) <= 0) return true;
+            if (!cls.ToString().StartsWith("Chrome_WidgetWin", StringComparison.Ordinal))
+                return true;
+
+            var txt = new System.Text.StringBuilder(256);
+            if (GetWindowTextW(h, txt, 256) <= 0) return true;
+            if (txt.ToString() != title) return true;
+
+            GetWindowThreadProcessId(h, out uint pid);
+            if (pid == ownPid) return true;
+
+            found.Add(h);
+            return true;
+        }, IntPtr.Zero);
+
+        return found;
     }
 
     public void PlaceAt(double x, double y, double w, double h)

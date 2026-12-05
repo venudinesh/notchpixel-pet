@@ -14,6 +14,12 @@ public partial class App : Application
     /// <summary>True when launched by the Run key rather than by the user.</summary>
     public static bool Autostarted { get; private set; }
 
+    /// <summary>The version the page sees, taken from the assembly manifest.</summary>
+    public static string Version { get; } =
+        typeof(App).Assembly.GetName().Version is { } v
+            ? $"{v.Major}.{v.Minor}.{v.Build}"
+            : "0.0.0";
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);

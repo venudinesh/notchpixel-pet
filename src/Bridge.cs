@@ -118,7 +118,7 @@ public sealed class Bridge
 
     private object? Dispatch(string cmd, JsonElement a) => cmd switch
     {
-        "boot"               => new { version = "0.1.1", cursorPoll = true, autostarted = App.Autostarted },
+        "boot"               => new { version = App.Version, cursorPoll = true, autostarted = App.Autostarted },
         "load_store"         => _store.LoadJson(),
         "store_patch"        => _store.Patch(a),
         "store_wipe"         => _store.Wipe(),
