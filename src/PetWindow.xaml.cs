@@ -5,6 +5,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 
@@ -30,11 +31,12 @@ public partial class PetWindow : Window
 
     // Extended window styles.
     //
-    //   WS_EX_TRANSPARENT  the only flag that makes a topmost overlay click
-    //                      through for *other processes*. Toggled per frame.
     //   WS_EX_NOACTIVATE   the overlay never becomes the foreground window, so
     //                      the cat cannot hold the keyboard.
     //   WS_EX_TOOLWINDOW   keeps the pet out of Alt+Tab.
+    //   WS_EX_TRANSPARENT  second layer only: the window region below is what
+    //                      actually routes clicks, this just covers the gap
+    //                      between two region updates.
     private const int GWL_EXSTYLE       = -20;
     private const int WS_EX_TRANSPARENT = 0x00000020;
     private const int WS_EX_TOOLWINDOW  = 0x00000080;
@@ -45,6 +47,19 @@ public partial class PetWindow : Window
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value);
+
+    // Window region: the only mechanism that removes a topmost window from hit
+    // testing for *other processes*. WS_EX_TRANSPARENT alone does not do it —
+    // it is a paint-ordering flag — and HTTRANSPARENT from WM_NCHITTEST only
+    // redirects inside the owning thread. A region is enforced by the window
+    // manager before any of that, so a click outside it never reaches this
+    // process at all.
+    [DllImport("gdi32.dll")]  private static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
+    [DllImport("gdi32.dll")]  private static extern int CombineRgn(IntPtr dst, IntPtr a, IntPtr b, int mode);
+    [DllImport("gdi32.dll")]  private static extern bool DeleteObject(IntPtr o);
+    [DllImport("user32.dll")] private static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool redraw);
+
+    private const int RGN_OR = 2;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MARGINS { public int Left, Right, Top, Bottom; }
@@ -65,6 +80,10 @@ public partial class PetWindow : Window
     private bool _clickThrough = true;                // WS_EX_TRANSPARENT currently on
     private bool _leftDown;                           // left button state at last pump
     private bool _ready;
+
+    private bool _roam;                               // window is the full-desktop roam surface
+    private string _rgnKey = "";                      // last installed region, device px
+    private bool _rgnInstalled;                       // a region (even empty) is installed
 
     public PetWindow()
     {
@@ -230,17 +249,14 @@ public partial class PetWindow : Window
 
         // Keep the desktop usable while the cat is out.
         //
-        // WM_NCHITTEST cannot do this on its own: HTTRANSPARENT only redirects a
-        // hit to a window owned by the *same thread*, so a click over another
-        // application still targets this window and is thrown away. A window
-        // region would work but it also clips painting, which cut the cat's
-        // sprite off at the region edge.
+        // The window region (UpdateWindowRegion) is what actually does it: the
+        // roam window is shaped to the island and the cat, so the window
+        // manager never hit-tests this process anywhere else and the desktop
+        // below owns those pixels outright. The style toggle here is a second
+        // layer for the frame between two region updates, and it keeps the
+        // page from taking focus while the pointer sits on an interactive
+        // rect.
         //
-        // WS_EX_TRANSPARENT is the flag that makes the window invisible to the
-        // mouse in every process, and it is per-window, so it follows the
-        // cursor: on over dead space, off over a published interactive rect.
-        // The window therefore only ever swallows input at a point the page has
-        // declared interactive — the island and the cat.
         // A drag publishes a screen-sized sentinel rect so the page keeps
         // receiving pointer moves. If the release happens outside the page
         // (alt-tab, taskbar, another app), that sentinel would otherwise stay
@@ -297,6 +313,9 @@ public partial class PetWindow : Window
 
         long ex = _baseExStyle | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
         if (on) ex |= WS_EX_TRANSPARENT;
+
+        if (_leftDown)
+            Trace.WriteLine($"[clickthrough] toggle mid-press on={on}");
 
         SetWindowLongPtr(_hwnd, GWL_EXSTYLE, new IntPtr(ex));
     }
@@ -356,6 +375,101 @@ public partial class PetWindow : Window
         }
 
         _hitRects = list;
+        UpdateWindowRegion();
+    }
+
+    /// <summary>
+    /// Shape the roam window to the rects the page says are interactive.
+    ///
+    /// The full-desktop roam window is topmost, so anything it still covers
+    /// eats the click before the desktop or another app ever sees it. Setting
+    /// WS_EX_TRANSPARENT is not enough on its own: that flag only changes paint
+    /// ordering, and the click still targets this window. HTTRANSPARENT from
+    /// WM_NCHITTEST is only honoured inside the owning thread. A window region
+    /// is enforced by the window manager before either of those, so the region
+    /// is the real fix — outside it this process does not exist for the mouse.
+    ///
+    /// In strip and panel mode the window is exactly the island or the room,
+    /// so it keeps the default region: the whole window is the page.
+    /// </summary>
+    private void UpdateWindowRegion()
+    {
+        if (_hwnd == IntPtr.Zero) return;
+
+        if (!_roam)
+        {
+            if (_rgnInstalled)
+            {
+                SetWindowRgn(_hwnd, IntPtr.Zero, true);
+                _rgnInstalled = false;
+                _rgnKey = "";
+            }
+            return;
+        }
+
+        double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        if (scale <= 0) scale = 1;
+
+        // The published boxes are the cat's interaction bounds, not its ink,
+        // and a region clips painting as well as hit testing. The margins are
+        // asymmetric because everything the cat draws outside its box is
+        // above it: the ears, the speech bubble and the hearts all rise from
+        // the head, while the sides only need to clear the tail and the
+        // shadow. Overpadding the sides would swallow desktop clicks next to
+        // the cat, so they stay tight.
+        const double padSide   = 26;
+        const double padTop    = 76;
+        const double padBottom = 22;
+
+        var key = new System.Text.StringBuilder();
+        IntPtr union = IntPtr.Zero;
+
+        foreach (var r in _hitRects)
+        {
+            if (r.Width <= 0 || r.Height <= 0) continue;
+
+            int l  = (int)Math.Floor((r.Left   - padSide) * scale);
+            int t  = (int)Math.Floor((r.Top    - padTop) * scale);
+            int rr = (int)Math.Ceiling((r.Right  + padSide) * scale);
+            int bb = (int)Math.Ceiling((r.Bottom + padBottom) * scale);
+
+            key.Append(l).Append(',').Append(t).Append(',')
+               .Append(rr).Append(',').Append(bb).Append(';');
+
+            var part = CreateRectRgn(l, t, rr, bb);
+            if (part == IntPtr.Zero) continue;
+
+            if (union == IntPtr.Zero)
+            {
+                union = part;
+            }
+            else
+            {
+                CombineRgn(union, union, part, RGN_OR);
+                DeleteObject(part);
+            }
+        }
+
+        var next = key.ToString();
+
+        if (union == IntPtr.Zero)
+        {
+            // Nothing published: the cat is home and the page has nothing on
+            // screen. An empty region makes the window invisible to the mouse
+            // and to the eye, which is the correct state.
+            union = CreateRectRgn(0, 0, 0, 0);
+        }
+
+        if (_rgnInstalled && next == _rgnKey)
+        {
+            DeleteObject(union);
+            return;
+        }
+
+        // SetWindowRgn takes ownership of the region; do not free it here.
+        SetWindowRgn(_hwnd, union, true);
+        _rgnInstalled = true;
+        _rgnKey = next;
     }
 
     public void PlaceAt(double x, double y, double w, double h)
@@ -364,6 +478,9 @@ public partial class PetWindow : Window
         if (h > 0) Height = h;
         Left = x;
         Top  = y;
+
+        _roam = true;
+        UpdateWindowRegion();
     }
 
     /// <summary>
@@ -376,6 +493,9 @@ public partial class PetWindow : Window
         Height = h;
 
         PlaceTopCenteredOn(Screens.CurrentWorkArea(this) ?? SystemParameters.WorkArea);
+
+        _roam = false;
+        UpdateWindowRegion();
     }
 
     /// <summary>
