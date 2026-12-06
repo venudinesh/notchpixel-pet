@@ -1,7 +1,9 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
@@ -29,6 +31,31 @@ public sealed class AuxWindow : Window
     private bool _pendingReveal;
     private string? _pendingPayload;
     private bool _allowClose;
+
+    // The island window is TOPMOST and, in roam mode, spans the whole desktop.
+    // An ordinary owned window therefore renders underneath it and — worse —
+    // underneath whatever else the user has in front, so a real click on the
+    // settings page lands on the window covering it. The panel has to sit in
+    // the topmost band while it is visible; it drops back out when hidden so a
+    // dismissed panel never floats over other applications.
+    private const int  HWND_TOPMOST   = -1;
+    private const int  HWND_NOTOPMOST = -2;
+    private const uint SWP_NOSIZE     = 0x0001;
+    private const uint SWP_NOMOVE     = 0x0002;
+    private const uint SWP_NOACTIVATE = 0x0010;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(
+        IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
+    private void SetTopmost(bool on)
+    {
+        var h = new WindowInteropHelper(this).Handle;
+        if (h == IntPtr.Zero) return;
+
+        SetWindowPos(h, (IntPtr)(on ? HWND_TOPMOST : HWND_NOTOPMOST),
+                     0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+    }
 
     public AuxWindow(PetWindow main, string page, double width, double height, string title)
     {
@@ -66,6 +93,13 @@ public sealed class AuxWindow : Window
 
             e.Cancel = true;
             Hide();
+        };
+
+        // Leaving the topmost band on hide keeps the panel from floating over
+        // other applications once it is dismissed.
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) SetTopmost(false);
         };
 
         // Centre on the work area rather than copying the reference's stored
@@ -156,6 +190,12 @@ public sealed class AuxWindow : Window
     {
         if (!IsVisible) Show();
 
+        // Show() alone leaves the panel wherever the z-order put it, which in
+        // practice is under the topmost island and under the user's foreground
+        // application. Entering the topmost band is the only placement that
+        // survives both; it is also what the reference does in effect, since
+        // its island is not topmost while a panel is open.
+        SetTopmost(true);
         Activate();
 
         if (!_ready)

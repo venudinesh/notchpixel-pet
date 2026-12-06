@@ -105,6 +105,7 @@ public partial class PetWindow : Window
     private IntPtr _hwnd;
     private HwndSource? _src;
     private List<Rect> _hitRects = new();             // window-space, DIPs
+    private List<string> _hitKinds = new();           // "cat" | "island" | "pop"
     private long _baseExStyle;                        // ex style without our toggle
     private bool _clickThrough = true;                // WS_EX_TRANSPARENT currently on
     private bool _leftDown;                           // left button state at last pump
@@ -328,8 +329,15 @@ public partial class PetWindow : Window
     {
         const double pad = 4;
 
-        foreach (var r in _hitRects)
+        for (int i = 0; i < _hitRects.Count; i++)
         {
+            // Speech bubbles are painted, never interactive: a click on one
+            // belongs to whatever is underneath, so the region includes it but
+            // hit testing does not.
+            if (i < _hitKinds.Count && _hitKinds[i] == "pop") continue;
+
+            var r = _hitRects[i];
+
             // Screen-sized drag sentinel: only live while a drag is in flight.
             if (r.Width > 1000 && r.Left < 0 && !_leftDown) continue;
 
@@ -400,9 +408,10 @@ public partial class PetWindow : Window
     // ---------------------------------------------------------------- api
 
     /// <summary>Rects are x,y,w,h quads in window DIPs.</summary>
-    public void ApplyHitRects(double[] flat)
+    public void ApplyHitRects(double[] flat, string[] kinds)
     {
         var list = new List<Rect>();
+        var kindList = new List<string>();
 
         if (flat is not null)
         {
@@ -412,10 +421,14 @@ public partial class PetWindow : Window
                 var h = flat[i + 3];
                 if (w <= 0 || h <= 0) continue;
                 list.Add(new Rect(flat[i], flat[i + 1], w, h));
+
+                int k = i / 4;
+                kindList.Add(kinds is not null && k < kinds.Length ? kinds[k] ?? "" : "");
             }
         }
 
         _hitRects = list;
+        _hitKinds = kindList;
         UpdateWindowRegion();
     }
 
@@ -473,11 +486,18 @@ public partial class PetWindow : Window
         const double islandPadTop    = 6;
         const double islandPadBottom = 10;
 
+        // A bubble box arrives already sized to its ink, so it needs only
+        // enough margin to keep the antialiased edge and the drop shadow.
+        const double popPad = 3;
+
         var boxes = new List<(int L, int T, int R, int B)>();
         var key = new System.Text.StringBuilder();
 
-        foreach (var r in _hitRects)
+        for (int i = 0; i < _hitRects.Count; i++)
         {
+            var r = _hitRects[i];
+            var kind = i < _hitKinds.Count ? _hitKinds[i] : "";
+
             if (r.Width <= 0 || r.Height <= 0) continue;
 
             // Screen-sized drag sentinel. The page publishes it so pointer
@@ -487,15 +507,26 @@ public partial class PetWindow : Window
             // Honour it only while the button is actually held.
             if (r.Width > 1000 && r.Left < 0 && !_leftDown) continue;
 
-            // The island is flush with the top of the window and the page
-            // centres it, so both are exact by construction and cannot be
-            // confused with the cat, which is free to stand anywhere.
-            var island = r.Top <= 0.5 &&
-                         Math.Abs(r.Left + r.Width / 2 - Width / 2) < 1.5;
+            double side;
+            double top;
+            double bottom;
 
-            double side   = island ? islandPadSide   : padSide;
-            double top    = island ? islandPadTop    : padTop;
-            double bottom = island ? islandPadBottom : padBottom;
+            if (kind == "pop")
+            {
+                side = top = bottom = popPad;
+            }
+            else
+            {
+                // The island is flush with the top of the window and the page
+                // centres it, so both are exact by construction and cannot be
+                // confused with the cat, which is free to stand anywhere.
+                var island = r.Top <= 0.5 &&
+                             Math.Abs(r.Left + r.Width / 2 - Width / 2) < 1.5;
+
+                side   = island ? islandPadSide   : padSide;
+                top    = island ? islandPadTop    : padTop;
+                bottom = island ? islandPadBottom : padBottom;
+            }
 
             int l  = (int)Math.Floor((r.Left   - side) * scale);
             int t  = (int)Math.Floor((r.Top    - top) * scale);

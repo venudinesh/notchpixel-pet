@@ -237,10 +237,17 @@ public sealed class Bridge
         // The page sends [{x,y,w,h}, ...] — verified from Bi() in main-6QRCV5QV.js,
         // which does ls.map(t => [t.x,t.y,t.w,t.h]). Flat number arrays are
         // accepted too so a caller can hand over a packed buffer.
-        var flat = new List<double>(r.GetArrayLength() * 4);
+        //
+        // Each entry may also carry k — the publisher's key: "cat", "island" or
+        // "pop". The host pads the three differently, so the key rides alongside
+        // the quad list rather than inside it.
+        var flat  = new List<double>(r.GetArrayLength() * 4);
+        var kinds = new List<string>(r.GetArrayLength());
 
         foreach (var item in r.EnumerateArray())
         {
+            int before = flat.Count;
+
             if (item.ValueKind == JsonValueKind.Object)
             {
                 flat.Add(Num(item, "x"));
@@ -260,9 +267,18 @@ public sealed class Bridge
             {
                 flat.Add(item.GetDouble());
             }
+
+            var kind = item.ValueKind == JsonValueKind.Object &&
+                       item.TryGetProperty("k", out var k) &&
+                       k.ValueKind == JsonValueKind.String
+                           ? k.GetString() ?? ""
+                           : "";
+
+            for (int i = before / 4; i < flat.Count / 4; i++)
+                kinds.Add(kind);
         }
 
-        _win.ApplyHitRects(flat.ToArray());
+        _win.ApplyHitRects(flat.ToArray(), kinds.ToArray());
         return null;
     }
 

@@ -8,8 +8,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>NotchPixel.Pet</AssemblyName>
-    <Version>0.1.4</Version>
-    <FileVersion>0.1.4.0</FileVersion>
+    <Version>0.1.5</Version>
+    <FileVersion>0.1.5.0</FileVersion>
     <AssemblyTitle>NotchPixel Pet</AssemblyTitle>
     <Product>NotchPixel Pet</Product>
     <Company>venudinesh</Company>
