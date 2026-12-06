@@ -9,7 +9,7 @@ shipped application and reproduced byte-identical:
 wwwroot/index.html
 wwwroot/settings.html
 wwwroot/album.html
-wwwroot/assets/*            (except the two files listed below)
+wwwroot/assets/*            (except the three files listed below)
 wwwroot/sounds/*
 wwwroot/icon.png
 ```
@@ -21,17 +21,21 @@ this repository, that fact travels with it.
 
 ### Locally modified frontend files
 
-Two files are the original assets with additions, not byte-identical copies:
+Three files are the original assets with additions, not byte-identical copies:
 
 ```
-wwwroot/assets/settings-BBs2rFPV.js    close button in the header, coin amount editor
-wwwroot/assets/settings-B5LJkrW3.css   styles for those two controls
+wwwroot/assets/settings-BBs2rFPV.js    close button in the header, coin amount editor,
+                                       "Refork by Mello.x" line
+wwwroot/assets/main-6QRCV5QV.js        bubble union box published through set_hit_rects
+wwwroot/assets/settings-B5LJkrW3.css   styles for the added controls
 ```
 
 The additions are limited to: a close button that calls the existing
 `hide_window` command, a number input plus Set button beside the coin display
-that writes the wallet through the page's own store, and a Quit row in the About
-tab that calls `quit_app`. Nothing else in either file was changed.
+that writes the wallet through the page's own store, a Quit row in the About
+tab that calls `quit_app`, a bubble union box published through the existing
+`set_hit_rects` path so the window region covers the speech bubble, and one
+attribution line in the About tab. Nothing else in either file was changed.
 
 ## Reimplementation
 

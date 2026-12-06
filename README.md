@@ -1,5 +1,7 @@
 # NotchPixel Pet — Tamanotch companion
 
+**Refork by Mello.x**
+
 A Windows desktop cat that lives at the top of your screen, driven by the real
 Tamanotch frontend. The UI is the shipped `index.html` + `assets/*.js` bundle,
 unmodified. The native shell around it is a WPF + WebView2 process that answers
@@ -321,3 +323,11 @@ a Quit row). `NOTICE.md` lists them and describes exactly what was added.
 same provenance.
 
 Everything in `src/`, `tools/` and `wwwroot/bridge.js` is the reimplementation.
+
+---
+
+## Refork
+
+**Refork by Mello.x** — the Windows host, the region work, the installer and the
+release packaging are a refork of the Tamanotch frontend onto a WPF + WebView2
+shell. The frontend inside `wwwroot/` remains the original work of Luiz Mello.
