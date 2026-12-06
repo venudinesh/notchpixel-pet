@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 
 namespace NotchPixel.Pet;
 
@@ -38,19 +39,14 @@ internal static class Screens
         public string szDevice;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct POINT { public int X, Y; }
-
-    private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdc, ref RECT rect, IntPtr data);
-
-    [DllImport("user32.dll")]
+    private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdc, ref RECT rect, IntPtr data);    [DllImport("user32.dll")]
     private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorEnumProc cb, IntPtr data);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFOEX info);
 
     [DllImport("user32.dll")]
-    private static extern IntPtr MonitorFromPoint(POINT pt, int flags);
+    private static extern IntPtr MonitorFromWindow(IntPtr hWnd, int flags);
 
     [DllImport("shcore.dll")]
     private static extern int GetDpiForMonitor(IntPtr hMonitor, int type, out uint dpiX, out uint dpiY);
@@ -82,14 +78,6 @@ internal static class Screens
 
             if (!GetMonitorInfo(h, ref mi)) return true;
 
-            uint dpi = 96;
-            try
-            {
-                if (GetDpiForMonitor(h, MDT_EFFECTIVE_DPI, out var dx, out _) == 0 && dx > 0)
-                    dpi = dx;
-            }
-            catch { /* shcore missing: 96 is the safe assumption */ }
-
             list.Add(new Monitor
             {
                 Name    = mi.szDevice ?? "",
@@ -97,7 +85,7 @@ internal static class Screens
                 Height  = mi.rcMonitor.Bottom - mi.rcMonitor.Top,
                 Primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0,
                 Work    = mi.rcWork,
-                Dpi     = dpi
+                Dpi     = DpiOf(h)
             });
 
             return true;
@@ -159,19 +147,22 @@ internal static class Screens
 
     /// <summary>
     /// The monitor the island is currently on, by cursor-independent geometry:
-    /// whichever monitor contains the window's centre point.
+    /// whichever monitor holds the window.
+    ///
+    /// <c>MonitorFromWindow</c> rather than <c>MonitorFromPoint</c>: the window
+    /// rect is in DIPs and the monitor API wants physical pixels, so converting
+    /// by hand needs the scale of the monitor the point lands on — the value
+    /// being solved for. The window handle already knows which monitor it is
+    /// on, at any DPI, so it is handed straight to the API.
     /// </summary>
     public static string? CurrentName(PetWindow win)
     {
         try
         {
-            var pt = new POINT
-            {
-                X = (int)((win.Left + win.Width / 2) * PrimaryScale()),
-                Y = (int)((win.Top  + win.Height / 2) * PrimaryScale())
-            };
+            var hwnd = new WindowInteropHelper(win).Handle;
+            if (hwnd == IntPtr.Zero) return null;
 
-            var h = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+            var h = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             if (h == IntPtr.Zero) return null;
 
             var mi = new MONITORINFOEX
@@ -208,14 +199,50 @@ internal static class Screens
         return null;
     }
 
-    private static double PrimaryScale()
+    /// <summary>
+    /// Full monitor rect and work area of the monitor a window sits on, both in
+    /// DIPs, scaled by that monitor's own DPI. <c>desktop_info</c> reports the
+    /// screen the cat is on; <c>SystemParameters</c> only ever describes the
+    /// primary, which is wrong the moment there are two displays.
+    /// </summary>
+    public static (Rect Monitor, Rect Work)? MetricsOf(IntPtr hwnd)
     {
-        // WPF's SystemParameters are DIPs; the monitor API is physical. The
-        // ratio of the primary monitor's device width to its DIP width is the
-        // process-wide scale, which is what WPF already applied to Left/Top.
-        var source = PresentationSource.FromVisual(Application.Current?.MainWindow);
-        var m = source?.CompositionTarget?.TransformToDevice;
-        return m?.M11 ?? 1.0;
+        if (hwnd == IntPtr.Zero) return null;
+
+        var h = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if (h == IntPtr.Zero) return null;
+
+        var mi = new MONITORINFOEX
+        {
+            cbSize   = Marshal.SizeOf<MONITORINFOEX>(),
+            szDevice = ""
+        };
+
+        if (!GetMonitorInfo(h, ref mi)) return null;
+
+        var dpi = DpiOf(h);
+        return (ToDip(mi.rcMonitor, dpi), ToDip(mi.rcWork, dpi));
+    }
+
+    /// <summary>Effective DPI of the monitor a window sits on. 96 when unknown.</summary>
+    public static uint DpiOfWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return 96;
+
+        var h = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        return h == IntPtr.Zero ? 96 : DpiOf(h);
+    }
+
+    private static uint DpiOf(IntPtr hMonitor)
+    {
+        try
+        {
+            if (GetDpiForMonitor(hMonitor, MDT_EFFECTIVE_DPI, out var dx, out _) == 0 && dx > 0)
+                return dx;
+        }
+        catch { /* shcore missing: 96 is the safe assumption */ }
+
+        return 96;
     }
 
     private static Rect ToDip(RECT r, uint dpi)

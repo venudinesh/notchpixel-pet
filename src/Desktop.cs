@@ -50,6 +50,12 @@ internal static class Desktop
     private static extern int DwmGetWindowAttribute(
         IntPtr hWnd, int attr, out RECT value, int size);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hWnd, int flags);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr hMonitor, int type, out uint dpiX, out uint dpiY);
+
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT
     {
@@ -60,6 +66,8 @@ internal static class Desktop
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_NOACTIVATE = 0x08000000;
     private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+    private const int MONITOR_DEFAULTTONEAREST    = 2;
+    private const int MDT_EFFECTIVE_DPI           = 0;
 
     /// <summary>
     /// Shell surfaces, recovered verbatim from .rdata (src\platform\windows.rs).
@@ -74,22 +82,33 @@ internal static class Desktop
     // ------------------------------------------------------------------ info
 
     /// <summary>
-    /// Screen geometry in DIPs. <c>work</c> is the primary monitor's work area,
-    /// which is what the roam floor is measured against.
+    /// Screen geometry in DIPs, for the monitor the island is on. <c>work</c> is
+    /// that monitor's work area, which is what the roam floor is measured
+    /// against.
+    ///
+    /// <c>SystemParameters</c> is deliberately not used: it describes the
+    /// primary monitor only, so on a two-display machine it reports the wrong
+    /// screen the moment the cat walks to the other one.
     /// </summary>
-    public static object Info()
+    public static object Info(PetWindow win)
     {
-        // SystemParameters already reports DIPs, which is the space the page
-        // lays the island out in. No scale division needed here.
-        var width  = (int)Math.Round(System.Windows.SystemParameters.PrimaryScreenWidth);
-        var height = (int)Math.Round(System.Windows.SystemParameters.PrimaryScreenHeight);
-        var work   = System.Windows.SystemParameters.WorkArea;
+        var hwnd    = new System.Windows.Interop.WindowInteropHelper(win).Handle;
+        var metrics = Screens.MetricsOf(hwnd);
+
+        // Fallback is the primary monitor, which is what SystemParameters
+        // reports. It only matters before the window has a handle.
+        var screen = metrics?.Monitor ?? new System.Windows.Rect(
+            0, 0,
+            System.Windows.SystemParameters.PrimaryScreenWidth,
+            System.Windows.SystemParameters.PrimaryScreenHeight);
+
+        var work = metrics?.Work ?? System.Windows.SystemParameters.WorkArea;
 
         return new
         {
-            width,
-            height,
-            scale = Scale(),
+            width  = (int)Math.Round(screen.Width),
+            height = (int)Math.Round(screen.Height),
+            scale  = ScaleOf(hwnd),
             work = new
             {
                 x = (int)Math.Round(work.X),
@@ -107,11 +126,17 @@ internal static class Desktop
     /// </summary>
     public static object Scan()
     {
-        var scale   = Scale();
         var self    = (uint)Environment.ProcessId;
         var fg      = GetForegroundWindow();
         var windows = new List<object>();
         var fgId    = 0;
+
+        // A window's rectangle is physical pixels and the page works in DIPs.
+        // The divisor is the DPI of the monitor that window is on, not the
+        // process-wide scale: on a mixed-DPI desk those differ, and using the
+        // primary's factor puts every window on the second display in the
+        // wrong place with the wrong size.
+        var scales = new Dictionary<IntPtr, double>();
 
         EnumWindows((hWnd, _) =>
         {
@@ -143,6 +168,13 @@ internal static class Desktop
             var h = r.Bottom - r.Top;
             if (w < 80 || h < 60) return true;
 
+            var hMon = MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
+            if (!scales.TryGetValue(hMon, out var scale))
+            {
+                scale = DpiOf(hMon) / 96.0;
+                scales[hMon] = scale;
+            }
+
             var id = (int)hWnd;
             if (hWnd == fg) fgId = id;
 
@@ -164,22 +196,28 @@ internal static class Desktop
 
     // ----------------------------------------------------------------- scale
 
-    /// <summary>
-    /// Primary monitor scale. The page runs at devicePixelRatio 1.25 on this
-    /// machine and lays the island out in DIPs, so scan results are divided by
-    /// the same factor before they leave this class.
-    /// </summary>
-    public static double Scale()
+    /// <summary>Effective DPI of the monitor a window sits on.</summary>
+    private static uint DpiOf(IntPtr hMonitor)
     {
+        if (hMonitor == IntPtr.Zero) return 96;
+
         try
         {
-            using var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero);
-            var dpi = g.DpiX;
-            return dpi <= 0 ? 1.0 : dpi / 96.0;
+            if (GetDpiForMonitor(hMonitor, MDT_EFFECTIVE_DPI, out var dx, out _) == 0 && dx > 0)
+                return dx;
         }
-        catch
-        {
-            return 1.0;
-        }
+        catch { /* shcore missing: 96 is the safe assumption */ }
+
+        return 96;
     }
+
+    /// <summary>
+    /// Scale of the monitor the island is on, for <c>desktop_info.scale</c>.
+    /// The page compares it against <c>devicePixelRatio</c> to sanity-check its
+    /// own viewport.
+    /// </summary>
+    public static double ScaleOf(IntPtr hwnd) =>
+        hwnd == IntPtr.Zero
+            ? 1.0
+            : DpiOf(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)) / 96.0;
 }

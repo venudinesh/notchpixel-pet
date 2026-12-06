@@ -142,7 +142,7 @@ public sealed class Bridge
 
         // Roam. The cat walks the tops of real windows, so these two are the
         // whole desktop-awareness surface: one static rect, one live scan.
-        "desktop_info"       => Desktop.Info(),
+        "desktop_info"       => Desktop.Info(_win),
         "desktop_scan"       => Desktop.Scan(),
 
         "logs"               => OpenLogs(),
