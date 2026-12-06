@@ -35,7 +35,14 @@ The additions are limited to: a close button that calls the existing
 that writes the wallet through the page's own store, a Quit row in the About
 tab that calls `quit_app`, a bubble union box published through the existing
 `set_hit_rects` path so the window region covers the speech bubble, and one
-attribution line in the About tab. Nothing else in either file was changed.
+attribution line in the About tab.
+
+One removal: the "Support Tamanotch / Buy me a coffee" row in the About tab and
+its `buymeacoffee.com` URL constant are gone. That row was the original author's
+tip jar and it does not belong in a refork. The `tamanotch.app` link above it is
+untouched.
+
+Nothing else in either file was changed.
 
 ## Reimplementation
 
