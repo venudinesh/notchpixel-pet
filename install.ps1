@@ -105,8 +105,13 @@ if (-not $NoDesktopShortcut) {
 
 if (-not $NoAutostart) {
     New-Item -Path $runKey -Force | Out-Null
-    Set-ItemProperty -Path $runKey -Name 'Cutti' -Value "`"$exe`" --autostart"
-    Write-Host 'Autostart: HKCU Run\Cutti'
+    Set-ItemProperty -Path $runKey -Name 'NotchPixel Pet' -Value "`"$exe`" --autostart"
+    # The original Tamanotch shipped its autostart entry under this name. Drop
+    # it on upgrade so the machine does not carry two entries pointing at one exe.
+    if ($null -ne (Get-ItemProperty -Path $runKey -Name 'Cutti' -ErrorAction SilentlyContinue)) {
+        Remove-ItemProperty -Path $runKey -Name 'Cutti' -ErrorAction SilentlyContinue
+    }
+    Write-Host 'Autostart: HKCU Run\NotchPixel Pet'
 }
 
 # ---------------------------------------------------------------- 5. uninstaller
@@ -119,6 +124,9 @@ Remove-Item '$shortcut' -Force -ErrorAction SilentlyContinue
 Remove-Item '$desktopLnk' -Force -ErrorAction SilentlyContinue
 Remove-Item '$uninstKey' -Recurse -Force -ErrorAction SilentlyContinue
 `$run = Get-ItemProperty '$runKey' -ErrorAction SilentlyContinue
+if (`$run -and `$run.'NotchPixel Pet' -like '*NotchPixel*') {
+    Remove-ItemProperty '$runKey' -Name 'NotchPixel Pet' -ErrorAction SilentlyContinue
+}
 if (`$run -and `$run.Cutti -like '*NotchPixel*') {
     Remove-ItemProperty '$runKey' -Name 'Cutti' -ErrorAction SilentlyContinue
 }

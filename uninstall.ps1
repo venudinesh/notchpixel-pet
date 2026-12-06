@@ -33,9 +33,13 @@ Remove-Item $desktopLnk -Force -ErrorAction SilentlyContinue
 Remove-Item $uninstKey  -Recurse -Force -ErrorAction SilentlyContinue
 
 $run = Get-ItemProperty $runKey -ErrorAction SilentlyContinue
+if ($run -and $run.'NotchPixel Pet' -like '*NotchPixel*') {
+    Remove-ItemProperty $runKey -Name 'NotchPixel Pet' -ErrorAction SilentlyContinue
+    Write-Host 'Autostart entry removed.'
+}
 if ($run -and $run.Cutti -like '*NotchPixel*') {
     Remove-ItemProperty $runKey -Name 'Cutti' -ErrorAction SilentlyContinue
-    Write-Host 'Autostart entry removed.'
+    Write-Host 'Legacy autostart entry removed.'
 }
 
 Start-Sleep -Milliseconds 300
