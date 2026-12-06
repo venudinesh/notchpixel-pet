@@ -8,12 +8,12 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>NotchPixel.Pet</AssemblyName>
-    <Version>0.1.8</Version>
-    <FileVersion>0.1.8.0</FileVersion>
+    <Version>0.1.9</Version>
+    <FileVersion>0.1.9.0</FileVersion>
     <AssemblyTitle>NotchPixel Pet</AssemblyTitle>
     <Product>NotchPixel Pet</Product>
     <Company>venudinesh</Company>
-    <Description>Tamanotch companion host - WPF + WebView2</Description>
+    <Description>NotchPixel Pet companion host - WPF + WebView2</Description>
     <RootNamespace>NotchPixel.Pet</RootNamespace>
     <ApplicationManifest>src\app.manifest</ApplicationManifest>
     <!-- Without this the exe carries no icon resource, the tray falls back to

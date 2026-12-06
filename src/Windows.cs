@@ -26,7 +26,7 @@ internal static class Windows
 
         try
         {
-            _settings ??= new AuxWindow(_main, "settings.html", 459, 606, "Tamanotch Settings");
+            _settings ??= new AuxWindow(_main, "settings.html", 459, 606, "NotchPixel Pet Settings");
 
             _settings.Reveal(tab);
         }

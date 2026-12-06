@@ -11,10 +11,10 @@ namespace NotchPixel.Pet;
 /// project keeps a single UI framework and the island's message pump stays the
 /// only pump in the process.
 ///
-/// Labels and payloads are recovered from the original's .rdata, in the same
-/// order the Rust menu built them:
+/// Menu order follows the original's, with the product name replaced and an
+/// Exit item added at the bottom:
 ///
-///   Open Tamanotch                     open
+///   Open NotchPixel Pet                open
 ///   Let him out on the desktop         roam     (or "Call him home" when out)
 ///   Start pomodoro (%d min)            focus    (or "Start the next round")
 ///   Stop pomodoro                      stop
@@ -25,6 +25,7 @@ namespace NotchPixel.Pet;
 ///   Album                              album
 ///   Play music / Pause music           music
 ///   Settings                           settings
+///   Exit NotchPixel Pet                (native shutdown, no page round trip)
 /// </summary>
 internal static class Tray
 {
@@ -131,7 +132,8 @@ internal static class Tray
         Stop,
         Album,
         Music,
-        Settings
+        Settings,
+        Exit
     }
 
     private static PetWindow? _win;
@@ -152,9 +154,9 @@ internal static class Tray
 
     // Tooltip text. The original swaps it with pomodoro state, exact format
     // recovered from .rdata (U+00B7 separator):
-    //   Tamanotch · focus, 25 min left
-    //   Tamanotch · break, 5 min left
-    private static string _tip = "Tamanotch";
+    //   NotchPixel Pet · focus, 25 min left
+    //   NotchPixel Pet · break, 5 min left
+    private static string _tip = "NotchPixel Pet";
 
     // ------------------------------------------------------------- lifecycle
 
@@ -312,11 +314,11 @@ internal static class Tray
         var tip = _pomodoro
             ? _phase switch
             {
-                "focus" => $"Tamanotch \u00B7 focus, {_minutesLeft} min left",
-                "break" => $"Tamanotch \u00B7 break, {_minutesLeft} min left",
-                _       => "Tamanotch"
+                "focus" => $"NotchPixel Pet \u00B7 focus, {_minutesLeft} min left",
+                "break" => $"NotchPixel Pet \u00B7 break, {_minutesLeft} min left",
+                _       => "NotchPixel Pet"
             }
-            : "Tamanotch";
+            : "NotchPixel Pet";
 
         if (tip == _tip) return;
 
@@ -382,7 +384,7 @@ internal static class Tray
 
         void Separator() => AppendMenu(menu, MF_SEPARATOR, IntPtr.Zero, "");
 
-        Item("Open Tamanotch", Action.Open);
+        Item("Open NotchPixel Pet", Action.Open);
 
         Item(_out ? "Call him home" : "Let him out on the desktop", Action.Roam);
 
@@ -423,6 +425,10 @@ internal static class Tray
 
         Item("Settings", Action.Settings);
 
+        Separator();
+
+        Item("Exit NotchPixel Pet", Action.Exit);
+
         // Without this the menu stays open when the user clicks elsewhere.
         SetForegroundWindow(_hwnd);
 
@@ -448,6 +454,33 @@ internal static class Tray
 
     private static void Fire(Action action)
     {
+        // Exit is native. The page has no shutdown handler for the tray, and
+        // routing through it would leave the host alive if the page is wedged.
+        if (action == Action.Exit)
+        {
+            Trace.WriteLine("[tray] exit");
+
+            var app = Application.Current;
+            if (app is null) return;
+
+            app.Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    Shutdown();
+                    Windows.Shutdown();
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine($"[tray] exit teardown: {ex.Message}");
+                }
+
+                app.Shutdown();
+            });
+
+            return;
+        }
+
         var payload = action switch
         {
             Action.Open     => "open",
