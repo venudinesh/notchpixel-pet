@@ -330,4 +330,5 @@ Everything in `src/`, `tools/` and `wwwroot/bridge.js` is the reimplementation.
 
 **Refork by Mello.x** — the Windows host, the region work, the installer and the
 release packaging are a refork of the Tamanotch frontend onto a WPF + WebView2
-shell. The frontend inside `wwwroot/` remains the original work of Luiz Mello.
+shell. The frontend inside `wwwroot/` remains the original work it was built
+from.
